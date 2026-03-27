@@ -23,6 +23,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN npm run build
 
+# Generate migrations so they are available at runtime
+RUN npm run db:generate
+
 # ── Stage 3: runner ───────────────────────────────────────────────────────────
 FROM node:22-alpine AS runner
 
@@ -36,10 +39,14 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # Create a non-root user
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
-# Copy only what the standalone build needs
+# Copy standalone Next.js build
 COPY --from=builder --chown=appuser:appgroup /app/.next/standalone ./
 COPY --from=builder --chown=appuser:appgroup /app/.next/static ./.next/static
 COPY --from=builder --chown=appuser:appgroup /app/public ./public
+
+# Copy migration files and the migration runner script
+COPY --from=builder --chown=appuser:appgroup /app/drizzle ./scripts/drizzle
+COPY --from=builder --chown=appuser:appgroup /app/scripts/migrate.mjs ./scripts/migrate.mjs
 
 # SQLite data directory — mount a volume here to persist the database
 RUN mkdir -p /app/data && chown appuser:appgroup /app/data
@@ -52,4 +59,5 @@ ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 ENV DATABASE_URL=/app/data/local.db
 
-CMD ["node", "server.js"]
+# Run migrations then start the server
+CMD ["sh", "-c", "node scripts/migrate.mjs && node server.js"]
